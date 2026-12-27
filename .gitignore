@@ -1,0 +1,11 @@
+# Generated output, local settings and private notes
+build/
+runs/
+config.mk
+notes/
+*.vcd
+__pycache__/
+csrc/
+simv*
+command.log
+default.svf

@@ -1,0 +1,13 @@
+# LibreLane settings for the sky130 layout
+meta:
+  version: 3
+  flow: Classic
+
+DESIGN_NAME: rv64_asic_top
+USE_SLANG: true
+
+CLOCK_PORT: clk_i
+CLOCK_PERIOD: 50
+
+FP_CORE_UTIL: 40
+PL_TARGET_DENSITY_PCT: 50

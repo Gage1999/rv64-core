@@ -1,0 +1,22 @@
+# Machine settings: copy to config.mk, which git ignores, and keep only what applies
+
+# Output folder, default ./build
+# BUILD := /path/to/scratch/rv64-core
+
+# Bare-metal RISC-V compiler prefix and the Spike simulator
+# RISCV := /path/to/riscv-none-elf-gcc/bin/riscv-none-elf-
+# SPIKE := /path/to/spike/bin/spike
+
+# Yosys with the slang plugin, for make lint
+# YOSYS := /path/to/oss-cad-suite/bin/yosys
+
+# Folder holding the sky130 PDK, for make sta and make pnr
+# PDK_ROOT := /path/to/pdk
+
+# On a Synopsys machine
+# SIM := vcs
+# SAED32_LIB := /path/to/SAED32_EDK/lib
+
+# Synopsys server for make push, as <host>:<folder>, and an rsync command that can log in
+# REMOTE := <host>:rv64-core
+# RSYNC := rsync
