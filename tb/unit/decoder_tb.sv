@@ -13,6 +13,7 @@ module decoder_tb;
   op_a_sel_e op_a_sel_o;
   op_b_sel_e op_b_sel_o;
   logic mem_write_o;
+  logic mem_read_o;
   int errors = 0;
   int checks = 0;
   int passed = 0;
@@ -26,7 +27,8 @@ module decoder_tb;
       .we_rd_o    (we_rd_o),
       .op_a_sel_o (op_a_sel_o),
       .op_b_sel_o (op_b_sel_o),
-      .mem_write_o(mem_write_o)
+      .mem_write_o(mem_write_o),
+      .mem_read_o (mem_read_o)
   );
 
   /* A value outside the enum has an empty name. */
@@ -44,15 +46,16 @@ module decoder_tb;
 
   /* Checks one instruction. Bits clear in mask are random. use_imm is 0 when the
      instruction has no immediate: ALU input b is then rs2, and imm_type may have any value.
-     Stores are the only instructions with the S format, so it also sets the expected mem_write. */
+     The opcode in match sets the expected mem_read and mem_write. */
   task automatic check(string name, logic [31:0] match, logic [31:0] mask, logic exp_we,
                        alu_op_e exp_op, logic exp_word, op_a_sel_e exp_a, logic use_imm,
                        imm_type_e exp_imm);
     string first_error, wrong;
     op_b_sel_e exp_b;
-    logic exp_store;
+    logic exp_load, exp_store;
     exp_b = use_imm ? OP_B_IMM : OP_B_RS2;
-    exp_store = use_imm && exp_imm == IMM_S;
+    exp_load = match[6:0] == 7'h03;
+    exp_store = match[6:0] == 7'h23;
     first_error = "";
     repeat (TRIES) begin
       insn_i = match | ($urandom & ~mask);
@@ -71,6 +74,8 @@ module decoder_tb;
                                   exp_imm.name())};
       if (mem_write_o !== exp_store)
         wrong = {wrong, $sformatf(" mem_write_o=%b not %b", mem_write_o, exp_store)};
+      if (mem_read_o !== exp_load)
+        wrong = {wrong, $sformatf(" mem_read_o=%b not %b", mem_read_o, exp_load)};
       checks++;
       if (wrong != "") begin
         errors++;
@@ -80,7 +85,8 @@ module decoder_tb;
     report(name, first_error);
   endtask
 
-  /* Checks that an instruction the core does not act on writes no register and no memory. */
+  /* Checks that an instruction the core does not act on writes no register and
+     makes no memory access. */
   task automatic check_no_write(string name, logic [31:0] match, logic [31:0] mask);
     string first_error;
     first_error = "";
@@ -88,11 +94,11 @@ module decoder_tb;
       insn_i = match | ($urandom & ~mask);
       #1;
       checks++;
-      if (we_rd_o !== 1'b0 || mem_write_o !== 1'b0) begin
+      if (we_rd_o !== 1'b0 || mem_write_o !== 1'b0 || mem_read_o !== 1'b0) begin
         errors++;
         if (first_error == "")
-          first_error = $sformatf("insn_i=%h we_rd_o=%b mem_write_o=%b, both must be 0", insn_i,
-                                  we_rd_o, mem_write_o);
+          first_error = $sformatf("insn_i=%h we_rd_o=%b mem_write_o=%b mem_read_o=%b not 0", insn_i,
+                                  we_rd_o, mem_write_o, mem_read_o);
       end
     end
     report(name, first_error);

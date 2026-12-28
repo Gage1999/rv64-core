@@ -16,9 +16,10 @@ open-source tools on sky130 and with the Synopsys flow on SAED32.
 | 7 | Multicore or multithreading | planned |
 
 The ALU, branch comparator, immediate decoder, instruction decoder and register file are written
-and pass their unit tests. `core_top` connects them into a pipeline that runs arithmetic and
-stores: `make sim TEST=first STALL=0` and `TEST=stores` pass. Forwarding, loads, branches and
-jumps are still to come, so `make regress` fails for now.
+and pass their unit tests. `core_top` connects them into a pipeline that runs arithmetic, loads
+and stores, with forwarding: the `first`, `stores` and `loads` programs pass with `STALL=0`.
+The load-use stall, branches, jumps and memory stalls are still to come, so `make regress` fails
+for now, and `make lint` reports an unused input.
 
 ## Layout
 
@@ -35,12 +36,12 @@ jumps are still to come, so `make regress` fails for now.
 ## Quick start
 
 ```bash
-git clone --recurse-submodules <https://github.com/Gage1999/rv64-core>
+git clone --recurse-submodules https://github.com/Gage1999/rv64-core
 cd rv64-core
 cp config.mk.example config.mk    # then set the tool paths
 make lint
 make unit
-make sim TEST=first
+make sim TEST=first STALL=0
 make regress
 ```
 

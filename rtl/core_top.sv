@@ -43,6 +43,7 @@ module core_top
     logic [4:0] rd;
     logic we_rd;
     logic mem_write;
+    logic mem_read;
   } id_ex_t;
 
   id_ex_t id_ex_d;
@@ -58,6 +59,7 @@ module core_top
     logic [4:0] rd;
     logic we_rd;
     logic mem_write;
+    logic mem_read;
     xlen_t rs2_data;
   } ex_mem_t;
 
@@ -72,6 +74,7 @@ module core_top
     logic [4:0] rd;
     logic we_rd;
     logic mem_write;
+    logic mem_read;
     xlen_t mem_wdata;
     logic [1:0] mem_size;
   } mem_wb_t;
@@ -100,6 +103,8 @@ module core_top
 
 
   // Decode
+  xlen_t wb_data;
+
   decoder u_decoder (
     .insn_i(if_id.insn),
     .alu_op_o(id_ex_d.alu_op),
@@ -108,7 +113,8 @@ module core_top
     .we_rd_o(id_ex_d.we_rd),
     .op_a_sel_o(id_ex_d.op_a_sel),
     .op_b_sel_o(id_ex_d.op_b_sel),
-    .mem_write_o(id_ex_d.mem_write)
+    .mem_write_o(id_ex_d.mem_write),
+    .mem_read_o(id_ex_d.mem_read)
   );
 
   imm_gen u_imm_gen(
@@ -121,7 +127,7 @@ module core_top
     .clk_i(clk_i),
     .we_i(mem_wb.we_rd && mem_wb.valid),
     .waddr_i(mem_wb.rd),
-    .wdata_i(mem_wb.result),
+    .wdata_i(wb_data),
     .raddr1_i(if_id.insn[19:15]),
     .raddr2_i(if_id.insn[24:20]),
     .rdata1_o(id_ex_d.rs1_data),
@@ -143,6 +149,9 @@ module core_top
   xlen_t op_a;
   xlen_t op_b;
 
+  xlen_t rs1_fwd;
+  xlen_t rs2_fwd;
+
   alu u_alu (
       .op_i(id_ex_q.alu_op),
       .word_i(id_ex_q.word),
@@ -151,23 +160,40 @@ module core_top
       .result_o(ex_mem_d.result)
   );
 
+  always_comb begin
+    if(ex_mem_q.valid && ex_mem_q.we_rd && ex_mem_q.rd != 0 && ex_mem_q.rd == id_ex_q.insn[19:15])
+      rs1_fwd = ex_mem_q.result;
+    else if (mem_wb.valid && mem_wb.we_rd && mem_wb.rd != 0 && mem_wb.rd == id_ex_q.insn[19:15])
+      rs1_fwd = wb_data;
+    else
+      rs1_fwd = id_ex_q.rs1_data;
+
+    if(ex_mem_q.valid && ex_mem_q.we_rd && ex_mem_q.rd != 0 && ex_mem_q.rd == id_ex_q.insn[24:20])
+      rs2_fwd = ex_mem_q.result;
+    else if (mem_wb.valid && mem_wb.we_rd && mem_wb.rd != 0 && mem_wb.rd == id_ex_q.insn[24:20])
+      rs2_fwd = wb_data;
+    else
+      rs2_fwd = id_ex_q.rs2_data;
+  end
+
   assign ex_mem_d.valid = id_ex_q.valid;
   assign ex_mem_d.pc = id_ex_q.pc;
   assign ex_mem_d.insn = id_ex_q.insn;
   assign ex_mem_d.rd = id_ex_q.rd;
   assign ex_mem_d.we_rd = id_ex_q.we_rd;
-  assign ex_mem_d.rs2_data = id_ex_q.rs2_data;
+  assign ex_mem_d.rs2_data = rs2_fwd;
   assign ex_mem_d.mem_write = id_ex_q.mem_write;
+  assign ex_mem_d.mem_read = id_ex_q.mem_read;
 
   always_comb begin
     case(id_ex_q.op_a_sel)
-      OP_A_RS1: op_a = id_ex_q.rs1_data;
+      OP_A_RS1: op_a = rs1_fwd;
       OP_A_PC: op_a = id_ex_q.pc;
       OP_A_ZERO: op_a = '0;
       default: op_a = '0;
     endcase
 
-    op_b = (id_ex_q.op_b_sel == OP_B_RS2) ? id_ex_q.rs2_data : id_ex_q.imm;
+    op_b = (id_ex_q.op_b_sel == OP_B_RS2) ? rs2_fwd : id_ex_q.imm;
   end
 
   always_ff @(posedge clk_i) begin
@@ -180,7 +206,7 @@ module core_top
   logic [7:0] size_mask;
 
   assign dmem_req_o = '{
-    valid: ex_mem_q.valid && ex_mem_q.mem_write,
+    valid: ex_mem_q.valid && (ex_mem_q.mem_write || ex_mem_q.mem_read),
     write: ex_mem_q.mem_write,
     addr: ex_mem_q.result,
     wdata: ex_mem_q.rs2_data << {ex_mem_q.result[2:0], 3'b000},
@@ -206,6 +232,7 @@ module core_top
       rd: ex_mem_q.rd,
       we_rd: ex_mem_q.we_rd,
       mem_write: ex_mem_q.mem_write,
+      mem_read: ex_mem_q.mem_read,
       mem_wdata: ex_mem_q.rs2_data,
       mem_size: ex_mem_q.insn[13:12]
     };
@@ -214,17 +241,33 @@ module core_top
 
 
   // Writeback
+  always_comb begin
+    wb_data = mem_wb.result;
+
+    if(dmem_rsp_i.valid && mem_wb.mem_read)
+      case(mem_wb.insn[14:12])
+        3'b000: wb_data = xlen_t'(signed'(dmem_rsp_i.rdata[{mem_wb.result[2:0], 3'b000} +: 8]));
+        3'b100: wb_data = xlen_t'(dmem_rsp_i.rdata[{mem_wb.result[2:0], 3'b000} +: 8]);
+        3'b001: wb_data = xlen_t'(signed'(dmem_rsp_i.rdata[{mem_wb.result[2:1], 4'b0000} +: 16]));
+        3'b101: wb_data = xlen_t'(dmem_rsp_i.rdata[{mem_wb.result[2:1], 4'b0000} +: 16]);
+        3'b010: wb_data = xlen_t'(signed'(dmem_rsp_i.rdata[{mem_wb.result[2], 5'b00000} +: 32]));
+        3'b110: wb_data = xlen_t'(dmem_rsp_i.rdata[{mem_wb.result[2], 5'b00000} +: 32]);
+        3'b011: wb_data = dmem_rsp_i.rdata;
+        default: ;
+      endcase
+  end
+
   assign retire_o[0]  = '{
     valid: mem_wb.valid,
     pc: mem_wb.pc,
     insn: mem_wb.insn,
     rd_we: mem_wb.we_rd,
     rd: mem_wb.rd,
-    rd_wdata: mem_wb.result,
+    rd_wdata: wb_data,
     mem_write: mem_wb.mem_write,
     mem_addr: mem_wb.result,
     mem_size: mem_wb.mem_size,
-    mem_read: '0,
+    mem_read: mem_wb.mem_read,
     mem_wdata: mem_wb.mem_wdata
   };
 
