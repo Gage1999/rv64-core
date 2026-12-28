@@ -36,6 +36,10 @@ module tb_core;
   logic [31:0] exit_code = '0;
   xlen_t last_pc = '0;
 
+  mem_req_t store_requests[$];
+  retire_t store_retires[$];
+  int unsigned bad_stores = 0;
+
   tb_mem u_mem (
       .clk_i      (clk),
       .rst_ni     (rst_n),
@@ -102,6 +106,25 @@ module tb_core;
     $fwrite(trace_fd, "\n");
   endtask
 
+  /* Checks that the bytes sent to memory are the bytes of the store that retired.
+     The retire trace alone cannot show a wrong byte position. */
+  task automatic check_store(mem_req_t sent, retire_t r);
+    logic [7:0] wstrb;
+    xlen_t wdata, lanes;
+    wstrb = 8'((16'd1 << (4'd1 << r.mem_size)) - 16'd1) << r.mem_addr[2:0];
+    wdata = r.mem_wdata << {r.mem_addr[2:0], 3'b000};
+    for (int b = 0; b < 8; b++) lanes[8*b+:8] = {8{wstrb[b]}};
+    if (sent.addr[63:3] !== r.mem_addr[63:3] || sent.wstrb !== wstrb
+        || (sent.wdata & lanes) !== (wdata & lanes)) begin
+      if (bad_stores < 5) begin
+        $display("TB: ERROR store of %0d bytes at pc %h", 1 << r.mem_size, r.pc);
+        $display("TB: ERROR   sent addr=%h wstrb=%b wdata=%h", sent.addr, sent.wstrb, sent.wdata);
+        $display("TB: ERROR   want addr=%h wstrb=%b wdata=%h", r.mem_addr, wstrb, wdata & lanes);
+      end
+      bad_stores++;
+    end
+  endtask
+
   task automatic finish_run(string verdict);
     $display("TB: %s cycles=%0d retired=%0d last_pc=%016h", verdict, cycles, retired, last_pc);
     if (trace_fd != 0) $fclose(trace_fd);
@@ -140,8 +163,16 @@ module tb_core;
           last_pc = retire[i].pc;
           idle <= 0;
           if (trace_fd != 0) write_trace(retire[i]);
+          if (retire[i].mem_write) store_retires.push_back(retire[i]);
         end
       end
+
+`ifndef GATE
+      // A store may reach memory before or after it retires, so pair them in order
+      if (req[1].valid && ready[1] && req[1].write) store_requests.push_back(req[1]);
+      while (store_requests.size() != 0 && store_retires.size() != 0)
+        check_store(store_requests.pop_front(), store_retires.pop_front());
+`endif
 
       if (!done && req[1].valid && ready[1] && req[1].write && req[1].wstrb[0]
           && req[1].addr[63:3] == tohost[63:3] && req[1].wdata[31:0] != '0) begin

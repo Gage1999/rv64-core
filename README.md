@@ -15,9 +15,10 @@ open-source tools on sky130 and with the Synopsys flow on SAED32.
 | 6 | Custom instructions | planned |
 | 7 | Multicore or multithreading | planned |
 
-The ALU, branch comparator, immediate decoder and register file are written and pass their unit
-tests. `core_top`, which connects them into a pipeline, is still empty, so `make sim` and
-`make regress` fail for now.
+The ALU, branch comparator, immediate decoder, instruction decoder and register file are written
+and pass their unit tests. `core_top` connects them into a pipeline that runs arithmetic and
+stores: `make sim TEST=first STALL=0` and `TEST=stores` pass. Forwarding, loads, branches and
+jumps are still to come, so `make regress` fails for now.
 
 ## Layout
 

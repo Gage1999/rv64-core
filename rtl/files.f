@@ -4,5 +4,6 @@ alu.sv
 branch_cmp.sv
 imm_gen.sv
 regfile.sv
+decoder.sv
 core_top.sv
 rv64_asic_top.sv

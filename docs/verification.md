@@ -24,7 +24,7 @@ all of its inputs. An empty module fails `make unit`, and an empty core reports 
 
 | Suite | Source | Needs |
 |---|---|---|
-| `smoke` | `sw/tests/` | RV64I. `first` uses only spaced-out instructions, `hazards` targets the pipeline |
+| `smoke` | `sw/tests/` | RV64I. `first` and `stores` use only spaced-out instructions, `hazards` targets the pipeline |
 | `ui` | riscv-tests `rv64ui` | RV64I and `fence.i` |
 | `um` | riscv-tests `rv64um` | Multiply and divide |
 
@@ -37,7 +37,9 @@ all of its inputs. An empty module fails `make unit`, and an empty core reports 
 1. The program checks its own results and stores 1 to `tohost` when they are right
 2. The retire trace must match Spike on every instruction: pc, encoding, register write, address
    and store data
-3. The memory model reports any request that changes before it is accepted, and any store outside
+3. Every store request must carry the bytes of the store that retires, in the right byte lanes.
+   This assumes one request per store, so a data cache needs a different check
+4. The memory model reports any request that changes before it is accepted, and any store outside
    memory
 
 The second check finds wrong values that the program itself never looks at.

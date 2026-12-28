@@ -21,6 +21,17 @@ package rv64_pkg;
     ALU_AND
   } alu_op_e;
 
+  typedef enum logic [1:0] {
+    OP_A_RS1,
+    OP_A_PC,
+    OP_A_ZERO
+  } op_a_sel_e;
+
+  typedef enum logic {
+    OP_B_RS2,
+    OP_B_IMM
+  } op_b_sel_e;
+
   typedef enum logic [2:0] {
     IMM_I,
     IMM_S,

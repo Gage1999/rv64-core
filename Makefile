@@ -35,7 +35,7 @@ ui_ISA     := rv64i_zifencei
 um_ISA     := rv64im
 SUITES     := smoke ui um
 
-UNITS     := $(or $(UNIT),alu branch_cmp imm_gen regfile)
+UNITS     := $(or $(UNIT),alu branch_cmp imm_gen regfile decoder)
 LINT_TOPS := $(or $(UNIT),rv64_asic_top)
 
 # One module and what it instantiates, so that an unfinished module cannot break the others
@@ -95,7 +95,7 @@ tests: $(foreach s,$(SUITES),$($(s)_HEX))
 
 # Simulation
 
-VERILATOR_FLAGS := --binary --timing --assert --trace-vcd -j 0 -Wno-fatal -Wno-lint \
+VERILATOR_FLAGS := --binary --timing --assert --trace-vcd --trace-structs -j 0 -Wno-fatal -Wno-lint \
                    --x-initial unique --x-assign unique -O3
 
 $(BUILD)/verilator/simv: $(RTL) tb/tb_mem.sv tb/tb_core.sv

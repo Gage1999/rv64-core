@@ -22,7 +22,7 @@ module regfile
     end else begin
       rdata1_o = we_i && (waddr_i == raddr1_i) ? wdata_i : regs[raddr1_i];
     end
-    
+
     if(raddr2_i == '0) begin
       rdata2_o = '0;
     end else begin

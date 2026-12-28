@@ -1,4 +1,5 @@
-// Lint waivers for the synthesis wrapper, which leaves these open on purpose
+// Lint waivers for signals that are left unused or open on purpose
 `verilator_config
 lint_off -rule UNUSEDSIGNAL -file "*/rv64_asic_top.sv" -match "*'imem_req'*"
 lint_off -rule PINCONNECTEMPTY -file "*/rv64_asic_top.sv"
+lint_off -rule UNUSEDSIGNAL -file "*decoder.sv" -match "*insn*"
