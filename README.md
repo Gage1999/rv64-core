@@ -35,7 +35,7 @@ jumps are still to come, so `make regress` fails for now.
 ## Quick start
 
 ```bash
-git clone --recurse-submodules <repository-url>
+git clone --recurse-submodules <https://github.com/Gage1999/rv64-core>
 cd rv64-core
 cp config.mk.example config.mk    # then set the tool paths
 make lint
