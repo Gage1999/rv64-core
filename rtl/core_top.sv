@@ -20,7 +20,12 @@ module core_top
 
   xlen_t pc;
   xlen_t fetch_pc;
-  logic stall;
+
+  logic load_use_stall;
+  logic taken;
+  logic redirect;
+  logic [31:0] fetched_insn;
+  xlen_t alu_out;
 
   typedef struct packed {
     logic valid;
@@ -45,6 +50,9 @@ module core_top
     logic we_rd;
     logic mem_write;
     logic mem_read;
+    logic branch;
+    logic jmp;
+    logic jmp_r;
   } id_ex_t;
 
   id_ex_t id_ex_d;
@@ -86,17 +94,20 @@ module core_top
   if_id_t if_id_buffer;
 
   assign imem_req_o = '{
-    valid: !stall,
+    valid: !load_use_stall && !redirect,
     write: 1'b0,
     addr: pc,
     default: '0
   };
 
-  assign stall = id_ex_q.valid &&
-                 id_ex_q.mem_read &&
-                 id_ex_q.rd != 0 &&
-                 if_id.valid &&
-                 (if_id.insn[19:15] == id_ex_q.rd || if_id.insn[24:20] == id_ex_q.rd);
+  assign load_use_stall = id_ex_q.valid &&
+                          id_ex_q.mem_read &&
+                          id_ex_q.rd != 0 &&
+                          if_id.valid &&
+                          (if_id.insn[19:15] == id_ex_q.rd || if_id.insn[24:20] == id_ex_q.rd);
+
+  assign redirect = ((taken && id_ex_q.branch) || id_ex_q.jmp) && id_ex_q.valid;
+  assign fetched_insn = fetch_pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
 
   always_ff @(posedge clk_i) begin
     if(!rst_ni) begin
@@ -104,26 +115,31 @@ module core_top
       if_id_buffer.valid <= '0;
       pc <= RESET_PC;
     end else begin
-      if(imem_req_o.valid && imem_req_ready_i) begin
-        fetch_pc <= pc;
-        pc <= pc + 4;
-      end
-
-      if(stall) begin
-        if_id_buffer.valid <= imem_rsp_i.valid;
-        if(imem_rsp_i.valid) begin
-          if_id_buffer.insn <= fetch_pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
-          if_id_buffer.pc <= fetch_pc;
-        end
+      if(redirect) begin
+        pc <= id_ex_q.jmp_r ? alu_out & ~1 : alu_out;
+        if_id.valid <= '0;
+        if_id_buffer.valid <= '0;
       end else begin
-        if(if_id_buffer.valid) begin
-          if_id <= if_id_buffer;
-          if_id_buffer.valid <= '0;
-        end else begin
-          if_id.valid <= imem_rsp_i.valid;
+        if(imem_req_o.valid && imem_req_ready_i) begin
+          fetch_pc <= pc;
+          pc <= pc + 4;
+        end
+        if(load_use_stall) begin
+          if_id_buffer.valid <= imem_rsp_i.valid;
           if(imem_rsp_i.valid) begin
-            if_id.insn <= fetch_pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
-            if_id.pc <= fetch_pc;
+            if_id_buffer.insn <= fetched_insn;
+            if_id_buffer.pc <= fetch_pc;
+          end
+        end else begin
+          if(if_id_buffer.valid) begin
+            if_id <= if_id_buffer;
+            if_id_buffer.valid <= '0;
+          end else begin
+            if_id.valid <= imem_rsp_i.valid;
+            if(imem_rsp_i.valid) begin
+              if_id.insn <= fetched_insn;
+              if_id.pc <= fetch_pc;
+            end
           end
         end
       end
@@ -143,7 +159,10 @@ module core_top
     .op_a_sel_o(id_ex_d.op_a_sel),
     .op_b_sel_o(id_ex_d.op_b_sel),
     .mem_write_o(id_ex_d.mem_write),
-    .mem_read_o(id_ex_d.mem_read)
+    .mem_read_o(id_ex_d.mem_read),
+    .branch_o(id_ex_d.branch),
+    .jmp_o(id_ex_d.jmp),
+    .jmp_r_o(id_ex_d.jmp_r)
   );
 
   imm_gen u_imm_gen(
@@ -163,13 +182,14 @@ module core_top
     .rdata2_o(id_ex_d.rs2_data)
   );
 
-  assign id_ex_d.valid = if_id.valid && !stall;
+  assign id_ex_d.valid = if_id.valid && !load_use_stall;
   assign id_ex_d.pc = if_id.pc;
   assign id_ex_d.insn = if_id.insn;
   assign id_ex_d.rd = if_id.insn[11:7];
 
   always_ff @(posedge clk_i) begin
     id_ex_q <= id_ex_d;
+    if(redirect) id_ex_q.valid <= '0;
     if(!rst_ni) id_ex_q.valid <= '0;
   end
 
@@ -186,7 +206,14 @@ module core_top
       .word_i(id_ex_q.word),
       .a_i(op_a),
       .b_i(op_b),
-      .result_o(ex_mem_d.result)
+      .result_o(alu_out)
+  );
+
+  branch_cmp u_branch_cmp (
+    .funct3_i(id_ex_q.insn[14:12]),
+    .rs1_i   (rs1_fwd),
+    .rs2_i   (rs2_fwd),
+    .taken_o (taken)
   );
 
   always_comb begin
@@ -213,6 +240,7 @@ module core_top
   assign ex_mem_d.rs2_data = rs2_fwd;
   assign ex_mem_d.mem_write = id_ex_q.mem_write;
   assign ex_mem_d.mem_read = id_ex_q.mem_read;
+  assign ex_mem_d.result = id_ex_q.jmp ? id_ex_q.pc + 4 : alu_out;
 
   always_comb begin
     case(id_ex_q.op_a_sel)

@@ -65,7 +65,7 @@ Each has a unit test in `tb/unit/`.
 | `branch_cmp` | Combinational. Decodes the branch `funct3` directly |
 | `imm_gen` | Combinational. Sign-extends to 64 bits |
 | `regfile` | Combinational read, clocked write, `x0` reads zero |
-| `decoder` | Combinational. Turns an instruction into the ALU operation, operand selects, immediate format, register write enable, and memory read and write enables |
+| `decoder` | Combinational. Turns an instruction into the ALU operation, operand selects, immediate format, register write enable, memory read and write enables, and branch and jump flags. `jmp_o` is set for `jal` and `jalr`, `jmp_r_o` only for `jalr` |
 
 `regfile` returns the new value when a register is read in the cycle it is written. This gives a
 combinational path from the write data to the read data. In a pipeline the two belong to different

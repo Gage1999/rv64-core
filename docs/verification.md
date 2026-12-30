@@ -24,7 +24,7 @@ all of its inputs. An empty module fails `make unit`, and an empty core reports 
 
 | Suite | Source | Needs |
 |---|---|---|
-| `smoke` | `sw/tests/` | RV64I. `first` and `stores` need no forwarding, `loads` needs forwarding but no stall, `hazards` targets the pipeline |
+| `smoke` | `sw/tests/` | RV64I. `first` and `stores` need no forwarding, `loads` needs forwarding but no stall, `hazards` targets the pipeline, `branches` targets flushes, `jalr` targets and return addresses |
 | `ui` | riscv-tests `rv64ui` | RV64I and `fence.i` |
 | `um` | riscv-tests `rv64um` | Multiply and divide |
 

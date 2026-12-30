@@ -14,6 +14,9 @@ module decoder_tb;
   op_b_sel_e op_b_sel_o;
   logic mem_write_o;
   logic mem_read_o;
+  logic branch_o;
+  logic jmp_o;
+  logic jmp_r_o;
   int errors = 0;
   int checks = 0;
   int passed = 0;
@@ -28,7 +31,10 @@ module decoder_tb;
       .op_a_sel_o (op_a_sel_o),
       .op_b_sel_o (op_b_sel_o),
       .mem_write_o(mem_write_o),
-      .mem_read_o (mem_read_o)
+      .mem_read_o (mem_read_o),
+      .branch_o   (branch_o),
+      .jmp_o      (jmp_o),
+      .jmp_r_o    (jmp_r_o)
   );
 
   /* A value outside the enum has an empty name. */
@@ -46,16 +52,19 @@ module decoder_tb;
 
   /* Checks one instruction. Bits clear in mask are random. use_imm is 0 when the
      instruction has no immediate: ALU input b is then rs2, and imm_type may have any value.
-     The opcode in match sets the expected mem_read and mem_write. */
+     The opcode in match sets the expected memory, branch and jump outputs. */
   task automatic check(string name, logic [31:0] match, logic [31:0] mask, logic exp_we,
                        alu_op_e exp_op, logic exp_word, op_a_sel_e exp_a, logic use_imm,
                        imm_type_e exp_imm);
     string first_error, wrong;
     op_b_sel_e exp_b;
-    logic exp_load, exp_store;
+    logic exp_load, exp_store, exp_branch, exp_jmp, exp_jmp_r;
     exp_b = use_imm ? OP_B_IMM : OP_B_RS2;
     exp_load = match[6:0] == 7'h03;
     exp_store = match[6:0] == 7'h23;
+    exp_branch = match[6:0] == 7'h63;
+    exp_jmp_r = match[6:0] == 7'h67;
+    exp_jmp = match[6:0] == 7'h6f || exp_jmp_r;
     first_error = "";
     repeat (TRIES) begin
       insn_i = match | ($urandom & ~mask);
@@ -76,6 +85,11 @@ module decoder_tb;
         wrong = {wrong, $sformatf(" mem_write_o=%b not %b", mem_write_o, exp_store)};
       if (mem_read_o !== exp_load)
         wrong = {wrong, $sformatf(" mem_read_o=%b not %b", mem_read_o, exp_load)};
+      if (branch_o !== exp_branch)
+        wrong = {wrong, $sformatf(" branch_o=%b not %b", branch_o, exp_branch)};
+      if (jmp_o !== exp_jmp) wrong = {wrong, $sformatf(" jmp_o=%b not %b", jmp_o, exp_jmp)};
+      if (jmp_r_o !== exp_jmp_r)
+        wrong = {wrong, $sformatf(" jmp_r_o=%b not %b", jmp_r_o, exp_jmp_r)};
       checks++;
       if (wrong != "") begin
         errors++;
@@ -85,8 +99,8 @@ module decoder_tb;
     report(name, first_error);
   endtask
 
-  /* Checks that an instruction the core does not act on writes no register and
-     makes no memory access. */
+  /* Checks that an instruction the core does not act on writes no register, makes
+     no memory access and does not redirect fetch. */
   task automatic check_no_write(string name, logic [31:0] match, logic [31:0] mask);
     string first_error;
     first_error = "";
@@ -94,11 +108,12 @@ module decoder_tb;
       insn_i = match | ($urandom & ~mask);
       #1;
       checks++;
-      if (we_rd_o !== 1'b0 || mem_write_o !== 1'b0 || mem_read_o !== 1'b0) begin
+      if ({we_rd_o, mem_write_o, mem_read_o, branch_o, jmp_o, jmp_r_o} !== '0) begin
         errors++;
         if (first_error == "")
-          first_error = $sformatf("insn_i=%h we_rd_o=%b mem_write_o=%b mem_read_o=%b not 0", insn_i,
-                                  we_rd_o, mem_write_o, mem_read_o);
+          first_error = $sformatf(
+              "insn_i=%h we_rd_o=%b mem_write_o=%b mem_read_o=%b branch_o=%b jmp_o=%b jmp_r_o=%b not 0",
+              insn_i, we_rd_o, mem_write_o, mem_read_o, branch_o, jmp_o, jmp_r_o);
       end
     end
     report(name, first_error);

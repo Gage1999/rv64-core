@@ -11,7 +11,10 @@ module decoder
     output op_a_sel_e op_a_sel_o,
     output op_b_sel_e op_b_sel_o,
     output logic mem_write_o,
-    output logic mem_read_o
+    output logic mem_read_o,
+    output logic branch_o,
+    output logic jmp_o,
+    output logic jmp_r_o
 );
 
   typedef enum logic [6:0] {
@@ -46,6 +49,9 @@ module decoder
     op_b_sel_o = OP_B_IMM;
     mem_write_o = '0;
     mem_read_o = '0;
+    branch_o = '0;
+    jmp_o = '0;
+    jmp_r_o = '0;
 
     case (opcode)
       ALU_OP, ALU_32_OP, ALU_I_OP, ALU_32_I_OP: begin
@@ -92,14 +98,18 @@ module decoder
       BR: begin
         imm_type_o = IMM_B;
         op_a_sel_o = OP_A_PC;
+        branch_o = 1'b1;
       end
       JAL: begin
         we_rd_o = 1'b1;
         imm_type_o = IMM_J;
         op_a_sel_o = OP_A_PC;
+        jmp_o = 1'b1;
       end
       JALR: begin
         we_rd_o = 1'b1;
+        jmp_o = 1'b1;
+        jmp_r_o = 1'b1;
       end
       default: ;
     endcase
