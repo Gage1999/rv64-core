@@ -8,18 +8,20 @@ open-source tools on sky130 and with the Synopsys flow on SAED32.
 | Stage | Adds | State |
 |---|---|---|
 | 1 | RV64I, five-stage in-order pipeline | in progress |
-| 2 | CSRs, traps, multiply and divide | planned |
-| 3 | Branch prediction | planned |
-| 4 | Instruction and data caches | planned |
-| 5 | Out-of-order execution | planned |
-| 6 | Custom instructions | planned |
-| 7 | Multicore or multithreading | planned |
+| 2 | Multiply and divide, CSRs, traps, timer interrupts | planned |
+| 3 | Compressed instructions, branch prediction | planned |
+| 4 | Instruction and data caches, AXI4 bus, clock domain crossing | planned |
+| 5 | Virtual memory and atomics, to boot Linux | planned |
+| 6 | Out-of-order execution with a non-blocking data cache | planned |
+| 7 | Custom instructions | planned |
+| 8 | Multicore | planned |
 
 The ALU, branch comparator, immediate decoder, instruction decoder and register file are written
 and pass their unit tests. `core_top` connects them into a pipeline that runs arithmetic, loads
-and stores, with forwarding: the `first`, `stores` and `loads` programs pass with `STALL=0`.
-The load-use stall, branches, jumps and memory stalls are still to come, so `make regress` fails
-for now, and `make lint` reports an unused input.
+and stores, with forwarding and a load-use stall: the `first`, `stores` and `loads` programs pass
+with `STALL=0`, and `hazards` runs correctly up to its first taken branch.
+Branches, jumps and memory stalls are still to come, so `make regress` fails for now, and
+`make lint` reports an unused input.
 
 ## Layout
 

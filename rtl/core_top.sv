@@ -20,6 +20,7 @@ module core_top
 
   xlen_t pc;
   xlen_t fetch_pc;
+  logic stall;
 
   typedef struct packed {
     logic valid;
@@ -82,21 +83,49 @@ module core_top
   mem_wb_t mem_wb;
 
   // Fetch
-  assign imem_req_o = '{valid: 1'b1, write: 1'b0, addr: pc, default: '0};
+  if_id_t if_id_buffer;
+
+  assign imem_req_o = '{
+    valid: !stall,
+    write: 1'b0,
+    addr: pc,
+    default: '0
+  };
+
+  assign stall = id_ex_q.valid &&
+                 id_ex_q.mem_read &&
+                 id_ex_q.rd != 0 &&
+                 if_id.valid &&
+                 (if_id.insn[19:15] == id_ex_q.rd || if_id.insn[24:20] == id_ex_q.rd);
 
   always_ff @(posedge clk_i) begin
     if(!rst_ni) begin
       if_id.valid <= '0;
+      if_id_buffer.valid <= '0;
       pc <= RESET_PC;
     end else begin
-      if_id.valid <= imem_rsp_i.valid;
-      if(imem_req_ready_i) begin
+      if(imem_req_o.valid && imem_req_ready_i) begin
         fetch_pc <= pc;
         pc <= pc + 4;
       end
-      if(imem_rsp_i.valid) begin
-        if_id.insn <= fetch_pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
-        if_id.pc <= fetch_pc;
+
+      if(stall) begin
+        if_id_buffer.valid <= imem_rsp_i.valid;
+        if(imem_rsp_i.valid) begin
+          if_id_buffer.insn <= fetch_pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
+          if_id_buffer.pc <= fetch_pc;
+        end
+      end else begin
+        if(if_id_buffer.valid) begin
+          if_id <= if_id_buffer;
+          if_id_buffer.valid <= '0;
+        end else begin
+          if_id.valid <= imem_rsp_i.valid;
+          if(imem_rsp_i.valid) begin
+            if_id.insn <= fetch_pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
+            if_id.pc <= fetch_pc;
+          end
+        end
       end
     end
   end
@@ -134,7 +163,7 @@ module core_top
     .rdata2_o(id_ex_d.rs2_data)
   );
 
-  assign id_ex_d.valid = if_id.valid;
+  assign id_ex_d.valid = if_id.valid && !stall;
   assign id_ex_d.pc = if_id.pc;
   assign id_ex_d.insn = if_id.insn;
   assign id_ex_d.rd = if_id.insn[11:7];
