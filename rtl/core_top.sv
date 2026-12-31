@@ -19,13 +19,27 @@ module core_top
 );
 
   xlen_t pc;
-  xlen_t fetch_pc;
 
-  logic load_use_stall;
   logic taken;
   logic redirect;
-  logic [31:0] fetched_insn;
   xlen_t alu_out;
+
+  logic id_rdy;
+  logic ex_rdy;
+  logic mem_rdy;
+  logic wb_rdy;
+
+  logic ex_mem_rdy;
+  logic mem_wb_rdy;
+
+  typedef struct packed {
+    logic valid;
+    logic waiting;
+    xlen_t pc;
+    logic [31:0] insn;
+  } pc_buffer_t;
+
+  pc_buffer_t pc_buffer[4];
 
   typedef struct packed {
     logic valid;
@@ -90,58 +104,115 @@ module core_top
 
   mem_wb_t mem_wb;
 
+  typedef struct packed {
+    xlen_t pc;
+    logic valid;
+  } waiting_pc_t;
+
+  waiting_pc_t waiting_pc;
+
+  xlen_t rs1_fwd;
+  xlen_t rs2_fwd;
+
   // Fetch
-  if_id_t if_id_buffer;
+
+  logic pc_buffer_full;
+  logic [1:0] cur_pc_ptr;
+  logic [1:0] cur_fetch_pc_ptr;
+  logic [1:0] cur_dec_pc_ptr;
+  logic [31:0] fetched_insn;
+
+  logic [2:0] num_flush_imem_reqs;
+  logic mem_rsp_keep;
+  logic dec_take;
+
+  xlen_t target_addr;
 
   assign imem_req_o = '{
-    valid: !load_use_stall && !redirect,
+    valid: !pc_buffer_full,
     write: 1'b0,
     addr: pc,
     default: '0
   };
 
-  assign load_use_stall = id_ex_q.valid &&
-                          id_ex_q.mem_read &&
-                          id_ex_q.rd != 0 &&
-                          if_id.valid &&
-                          (if_id.insn[19:15] == id_ex_q.rd || if_id.insn[24:20] == id_ex_q.rd);
+  assign redirect = ((taken && id_ex_q.branch) || id_ex_q.jmp) && id_ex_q.valid && ex_rdy;
+  assign fetched_insn = pc_buffer[cur_fetch_pc_ptr].pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
+  assign pc_buffer_full = pc_buffer[0].valid && pc_buffer[1].valid && pc_buffer[2].valid && pc_buffer[3].valid;
 
-  assign redirect = ((taken && id_ex_q.branch) || id_ex_q.jmp) && id_ex_q.valid;
-  assign fetched_insn = fetch_pc[2] ? imem_rsp_i.rdata[63:32] : imem_rsp_i.rdata[31:0];
+  assign mem_rsp_keep = !redirect && imem_rsp_i.valid && num_flush_imem_reqs == 0;
+  assign target_addr = id_ex_q.jmp_r ? alu_out & ~1 : alu_out;
+  assign dec_take = pc_buffer[cur_dec_pc_ptr].valid && (!pc_buffer[cur_dec_pc_ptr].waiting || mem_rsp_keep) && id_rdy;
+
+  always_ff @(posedge clk_i) begin
+    if(!rst_ni) num_flush_imem_reqs <= '0;
+    else if(redirect) begin
+      num_flush_imem_reqs <= 3'(pc_buffer[0].waiting)
+                            + 3'(pc_buffer[1].waiting)
+                            + 3'(pc_buffer[2].waiting)
+                            + 3'(pc_buffer[3].waiting)
+                            - (imem_rsp_i.valid ? 3'b1 : '0)
+                            + (imem_req_o.valid ? 3'b1 : '0);
+    end
+    else if(imem_rsp_i.valid && num_flush_imem_reqs != 0) num_flush_imem_reqs <= num_flush_imem_reqs - 1;
+  end
 
   always_ff @(posedge clk_i) begin
     if(!rst_ni) begin
       if_id.valid <= '0;
-      if_id_buffer.valid <= '0;
       pc <= RESET_PC;
+      waiting_pc.valid <= '0;
     end else begin
       if(redirect) begin
-        pc <= id_ex_q.jmp_r ? alu_out & ~1 : alu_out;
+        if(imem_req_o.valid && !imem_req_ready_i) begin
+          waiting_pc.pc <= target_addr;
+          waiting_pc.valid <= 1'b1;
+        end
+        else pc <= target_addr;
         if_id.valid <= '0;
-        if_id_buffer.valid <= '0;
       end else begin
         if(imem_req_o.valid && imem_req_ready_i) begin
-          fetch_pc <= pc;
-          pc <= pc + 4;
-        end
-        if(load_use_stall) begin
-          if_id_buffer.valid <= imem_rsp_i.valid;
-          if(imem_rsp_i.valid) begin
-            if_id_buffer.insn <= fetched_insn;
-            if_id_buffer.pc <= fetch_pc;
+          if(waiting_pc.valid) begin
+            pc <= waiting_pc.pc;
+            waiting_pc.valid <= '0;
           end
-        end else begin
-          if(if_id_buffer.valid) begin
-            if_id <= if_id_buffer;
-            if_id_buffer.valid <= '0;
-          end else begin
-            if_id.valid <= imem_rsp_i.valid;
-            if(imem_rsp_i.valid) begin
-              if_id.insn <= fetched_insn;
-              if_id.pc <= fetch_pc;
-            end
-          end
+          else pc <= pc + 4;
         end
+        if(dec_take) begin
+          if_id.insn <= pc_buffer[cur_dec_pc_ptr].waiting ? fetched_insn : pc_buffer[cur_dec_pc_ptr].insn;
+          if_id.pc <= pc_buffer[cur_dec_pc_ptr].pc;
+          if_id.valid <= 1'b1;
+        end
+        else if(id_rdy) if_id.valid <= '0;
+      end
+    end
+  end
+
+  always_ff @(posedge clk_i) begin
+    if(!rst_ni || redirect) begin
+      cur_pc_ptr <= '0;
+      cur_fetch_pc_ptr <= '0;
+      cur_dec_pc_ptr <= '0;
+      pc_buffer[0].valid <= '0;
+      pc_buffer[1].valid <= '0;
+      pc_buffer[2].valid <= '0;
+      pc_buffer[3].valid <= '0;
+      pc_buffer[0].waiting <= '0;
+      pc_buffer[1].waiting <= '0;
+      pc_buffer[2].waiting <= '0;
+      pc_buffer[3].waiting <= '0;
+    end else begin
+      if(imem_req_o.valid && imem_req_ready_i && waiting_pc.valid == 0) begin
+        pc_buffer[cur_pc_ptr] <= '{valid: 1'b1, waiting: 1'b1, pc: pc, default: '0};
+        cur_pc_ptr <= cur_pc_ptr + 1;
+      end
+      if(mem_rsp_keep) begin
+        pc_buffer[cur_fetch_pc_ptr].waiting <= '0;
+        pc_buffer[cur_fetch_pc_ptr].insn <= fetched_insn;
+        cur_fetch_pc_ptr <= cur_fetch_pc_ptr + 1;
+      end
+      if(dec_take) begin
+        pc_buffer[cur_dec_pc_ptr].valid <= '0;
+        cur_dec_pc_ptr <= cur_dec_pc_ptr + 1;
       end
     end
   end
@@ -173,7 +244,7 @@ module core_top
 
   regfile u_regfile(
     .clk_i(clk_i),
-    .we_i(mem_wb.we_rd && mem_wb.valid),
+    .we_i(mem_wb.we_rd && mem_wb.valid && wb_rdy),
     .waddr_i(mem_wb.rd),
     .wdata_i(wb_data),
     .raddr1_i(if_id.insn[19:15]),
@@ -182,15 +253,21 @@ module core_top
     .rdata2_o(id_ex_d.rs2_data)
   );
 
-  assign id_ex_d.valid = if_id.valid && !load_use_stall;
+  assign id_rdy = ex_rdy || !id_ex_q.valid;
+
+  assign id_ex_d.valid = if_id.valid;
   assign id_ex_d.pc = if_id.pc;
   assign id_ex_d.insn = if_id.insn;
   assign id_ex_d.rd = if_id.insn[11:7];
 
   always_ff @(posedge clk_i) begin
-    id_ex_q <= id_ex_d;
-    if(redirect) id_ex_q.valid <= '0;
     if(!rst_ni) id_ex_q.valid <= '0;
+    else if(id_rdy) id_ex_q <= id_ex_d;
+    else begin    // Held Instruction must save its forwarding operands
+      id_ex_q.rs1_data <= rs1_fwd;
+      id_ex_q.rs2_data <= rs2_fwd;
+    end
+    if(redirect) id_ex_q.valid <= '0;
   end
 
 
@@ -198,8 +275,11 @@ module core_top
   xlen_t op_a;
   xlen_t op_b;
 
-  xlen_t rs1_fwd;
-  xlen_t rs2_fwd;
+  logic ex_stall;
+  logic mem_rs1;
+  logic mem_rs2;
+  logic wb_rs1;
+  logic wb_rs2;
 
   alu u_alu (
       .op_i(id_ex_q.alu_op),
@@ -216,17 +296,25 @@ module core_top
     .taken_o (taken)
   );
 
+  assign mem_rs1 = ex_mem_q.valid && ex_mem_q.we_rd && ex_mem_q.rd != 0 && ex_mem_q.rd == id_ex_q.insn[19:15];
+  assign mem_rs2 = ex_mem_q.valid && ex_mem_q.we_rd && ex_mem_q.rd != 0 && ex_mem_q.rd == id_ex_q.insn[24:20];
+  assign wb_rs1 = mem_wb.valid && mem_wb.we_rd && mem_wb.rd != 0 && mem_wb.rd == id_ex_q.insn[19:15];
+  assign wb_rs2 = mem_wb.valid && mem_wb.we_rd && mem_wb.rd != 0 && mem_wb.rd == id_ex_q.insn[24:20];
+
+  assign ex_stall = ((wb_rs1 || wb_rs2) && !wb_rdy) || ((mem_rs1 || mem_rs2) && ex_mem_q.mem_read);
+  assign ex_rdy = ex_mem_rdy && !ex_stall;
+
   always_comb begin
-    if(ex_mem_q.valid && ex_mem_q.we_rd && ex_mem_q.rd != 0 && ex_mem_q.rd == id_ex_q.insn[19:15])
+    if(mem_rs1)
       rs1_fwd = ex_mem_q.result;
-    else if (mem_wb.valid && mem_wb.we_rd && mem_wb.rd != 0 && mem_wb.rd == id_ex_q.insn[19:15])
+    else if (wb_rs1)
       rs1_fwd = wb_data;
     else
       rs1_fwd = id_ex_q.rs1_data;
 
-    if(ex_mem_q.valid && ex_mem_q.we_rd && ex_mem_q.rd != 0 && ex_mem_q.rd == id_ex_q.insn[24:20])
+    if(mem_rs2)
       rs2_fwd = ex_mem_q.result;
-    else if (mem_wb.valid && mem_wb.we_rd && mem_wb.rd != 0 && mem_wb.rd == id_ex_q.insn[24:20])
+    else if (wb_rs2)
       rs2_fwd = wb_data;
     else
       rs2_fwd = id_ex_q.rs2_data;
@@ -254,16 +342,22 @@ module core_top
   end
 
   always_ff @(posedge clk_i) begin
-    ex_mem_q <= ex_mem_d;
     if(!rst_ni) ex_mem_q.valid <= '0;
+    else if(ex_mem_rdy) begin
+      if(ex_stall) ex_mem_q.valid <= '0;
+      else ex_mem_q <= ex_mem_d;
+    end
   end
 
 
   // Mem
   logic [7:0] size_mask;
 
+  assign mem_rdy = ((!ex_mem_q.mem_read && !ex_mem_q.mem_write) || (dmem_req_o.valid && dmem_req_ready_i)) && mem_wb_rdy;
+  assign ex_mem_rdy = mem_rdy || !ex_mem_q.valid;
+
   assign dmem_req_o = '{
-    valid: ex_mem_q.valid && (ex_mem_q.mem_write || ex_mem_q.mem_read),
+    valid: ex_mem_q.valid && (ex_mem_q.mem_write || ex_mem_q.mem_read) && mem_wb_rdy,
     write: ex_mem_q.mem_write,
     addr: ex_mem_q.result,
     wdata: ex_mem_q.rs2_data << {ex_mem_q.result[2:0], 3'b000},
@@ -281,26 +375,31 @@ module core_top
   end
 
   always_ff @(posedge clk_i) begin
-    mem_wb <= '{
-      valid: ex_mem_q.valid,
-      pc: ex_mem_q.pc,
-      insn: ex_mem_q.insn,
-      result: ex_mem_q.result,
-      rd: ex_mem_q.rd,
-      we_rd: ex_mem_q.we_rd,
-      mem_write: ex_mem_q.mem_write,
-      mem_read: ex_mem_q.mem_read,
-      mem_wdata: ex_mem_q.rs2_data,
-      mem_size: ex_mem_q.insn[13:12]
-    };
     if(!rst_ni) mem_wb.valid <= '0;
+    else if(!mem_rdy && wb_rdy) mem_wb.valid <= '0;
+    else if (mem_rdy) begin
+      mem_wb <= '{
+        valid: ex_mem_q.valid,
+        pc: ex_mem_q.pc,
+        insn: ex_mem_q.insn,
+        result: ex_mem_q.result,
+        rd: ex_mem_q.rd,
+        we_rd: ex_mem_q.we_rd,
+        mem_write: ex_mem_q.mem_write,
+        mem_read: ex_mem_q.mem_read,
+        mem_wdata: ex_mem_q.rs2_data,
+        mem_size: ex_mem_q.insn[13:12]
+      };
+    end
   end
 
 
   // Writeback
+  assign wb_rdy = (!mem_wb.mem_read && !mem_wb.mem_write) || dmem_rsp_i.valid;
+  assign mem_wb_rdy = wb_rdy || !mem_wb.valid;
+
   always_comb begin
     wb_data = mem_wb.result;
-
     if(dmem_rsp_i.valid && mem_wb.mem_read)
       case(mem_wb.insn[14:12])
         3'b000: wb_data = xlen_t'(signed'(dmem_rsp_i.rdata[{mem_wb.result[2:0], 3'b000} +: 8]));
@@ -314,8 +413,8 @@ module core_top
       endcase
   end
 
-  assign retire_o[0]  = '{
-    valid: mem_wb.valid,
+  assign retire_o[0] = '{
+    valid: mem_wb.valid && wb_rdy,
     pc: mem_wb.pc,
     insn: mem_wb.insn,
     rd_we: mem_wb.we_rd,

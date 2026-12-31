@@ -17,11 +17,10 @@ open-source tools on sky130 and with the Synopsys flow on SAED32.
 | 8 | Multicore | planned |
 
 The ALU, branch comparator, immediate decoder, instruction decoder and register file are written
-and pass their unit tests. `core_top` connects them into a pipeline with forwarding, a load-use
-stall, and a flush after taken branches and jumps. With an ideal memory (`STALL=0`), every `smoke`
-and `ui` program passes.
-Memory stalls are still to come, so `make regress` fails for now, and `make lint` reports an unused
-input.
+and pass their unit tests. `core_top` connects them into a pipeline with forwarding, load-use
+stalls, a flush after taken branches and jumps, and ready signals that let each stage wait for a
+slow memory. Every `smoke` and `ui` program passes with an ideal memory and with random stalls on
+both memory ports (`make regress`).
 
 ## Layout
 

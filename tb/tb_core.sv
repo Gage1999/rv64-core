@@ -7,7 +7,8 @@
 module tb_core;
   import rv64_pkg::*;
 
-  localparam int unsigned DRAIN_CYCLES = 50;
+  localparam int unsigned MIN_DRAIN_CYCLES = 50;
+  localparam int unsigned DRAIN_CYCLES = 1000;
   localparam int unsigned HANG_CYCLES = 2000;
 
   string hex_path;
@@ -33,6 +34,12 @@ module tb_core;
   int unsigned idle = 0;
   int unsigned drain = 0;
   logic done = 1'b0;
+`ifdef GATE
+  // The netlist has no retire trace, so there is no retire to wait for
+  logic exit_retired = 1'b1;
+`else
+  logic exit_retired = 1'b0;
+`endif
   logic [31:0] exit_code = '0;
   xlen_t last_pc = '0;
 
@@ -164,6 +171,8 @@ module tb_core;
           idle <= 0;
           if (trace_fd != 0) write_trace(retire[i]);
           if (retire[i].mem_write) store_retires.push_back(retire[i]);
+          if (retire[i].mem_write && retire[i].mem_addr[63:3] == tohost[63:3]
+              && retire[i].mem_wdata[31:0] != '0) exit_retired <= 1'b1;
         end
       end
 
@@ -182,7 +191,7 @@ module tb_core;
 
       // The store can reach memory before it retires, so keep tracing for a while
       if (done) drain <= drain + 1;
-      if (drain == DRAIN_CYCLES) begin
+      if (drain == DRAIN_CYCLES || (drain >= MIN_DRAIN_CYCLES && exit_retired)) begin
         if (exit_code == 32'd1) finish_run("PASS");
         else finish_run($sformatf("FAIL test=%0d", exit_code >> 1));
       end else if (!done && cycles >= max_cycles) begin
